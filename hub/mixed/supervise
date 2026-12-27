@@ -1,0 +1,8 @@
+#!/bin/sh
+# The original radio remains independent of converter availability.
+set -eu
+cd /run/direct
+while :; do
+    python3.13 -B -u direct.py /run/direct /run/zone/mix/run || :
+    sleep 4
+done

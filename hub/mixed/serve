@@ -1,0 +1,62 @@
+#!/bin/sh
+# Enter only under a private mount and PID namespace, with the RAM tree prepared.
+set -eu
+test "$$" = 1
+for n in 2 3; do test "$(blockdev --getro /dev/mmcblk1p$n)" = 1; done
+test "$(tr -d '\000' </proc/device-tree/model)" = "neoHub V2 Rev C mixed staging"
+cd /run/zone
+test -s mix/run/mapping.json
+test -s var/local/devices
+test -s var/local/often/dcb100
+mkdir -p mix/lib mix/usr/lib mix/bin dev/pts sys/class/gpio sys/class/net proc run
+for pair in /lib:mix/lib /usr/lib:mix/usr/lib /proc:proc /sys/class/net:sys/class/net; do
+    mount -o bind "${pair%:*}" "${pair#*:}"
+done
+# /sys/class/net/eth0 is a relative symlink into /sys/devices. Firmware
+# 2218 checks operstate before sending each full report to Heatmiser.
+iface=$(readlink -f /sys/class/net/eth0)
+case "$iface" in /sys/devices/*/net/eth0) ;; *) exit 1 ;; esac
+mkdir -p ".$iface"
+touch ".$iface/operstate"
+mount -o bind "$iface/operstate" ".$iface/operstate"
+mount -o remount,bind,ro "$iface/operstate" ".$iface/operstate"
+test "$(chroot /run/zone /bin/cat /sys/class/net/eth0/operstate)" = up
+set -- null random urandom zero
+if ! test -f /run/link/radio-off; then
+    test -c /dev/ttymxc1
+    set -- "$@" ttymxc1
+fi
+for f in "$@"; do
+    touch dev/"$f"
+    mount -o bind /dev/"$f" dev/"$f"
+done
+ln -sfn /proc/self/fd dev/fd
+ln -sfn /proc/self/fd/2 dev/stderr
+# No hardware reset, button actions or LEDs while assessing the mixed bridge.
+touch sys/class/gpio/export sys/class/gpio/unexport
+for n in $(seq 0 159); do
+    mkdir -p sys/class/gpio/gpio"$n"
+    echo 1 >sys/class/gpio/gpio"$n"/value
+    echo in >sys/class/gpio/gpio"$n"/direction
+done
+for program in /usr/bin/installupdates /usr/bin/checkforupdates /sbin/halt.sysvinit; do
+    if test -f ".$program" && ! test -L ".$program"; then
+        mount -o bind /run/link/disabled ".$program"
+    fi
+done
+# The stock radio has a console reader. Keep it waiting for input instead of sending EOF.
+test -p mix/run/console || mkfifo -m 600 mix/run/console
+exec 0<>mix/run/console
+export PATH=/usr/bin:/bin:/usr/sbin:/sbin
+test "$(ls /dev/mmcblk1p* | wc -l)" = 4
+exec chroot /run/zone /bin/sh -ec '
+    cd /tmp
+    echo 4 >partcount
+    touch setip
+    /usr/bin/tunnelcomp &
+    companion=$!
+    sleep 1
+    kill -0 "$companion"
+    /usr/bin/heatmiserapp
+    kill "$companion"
+'

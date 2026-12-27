@@ -1,0 +1,7 @@
+{
+  "private": true,
+  "dependencies": {
+    "zigbee-herdsman": "11.3.0",
+    "zigbee-herdsman-converters": "26.139.0"
+  }
+}

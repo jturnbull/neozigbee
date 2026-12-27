@@ -1,0 +1,3 @@
+#!/bin/sh
+export PYTHONHOME=/mix/usr PYTHONPATH=/mix PYTHONDONTWRITEBYTECODE=1
+exec /mix/lib/ld-linux-armhf.so.3 --library-path /mix/lib /mix/bin/python3.13 -u /mix/router.py "$@"

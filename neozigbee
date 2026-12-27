@@ -1,0 +1,143 @@
+#!/usr/bin/env python3
+"""Build neoZigbee, manage the Rev C bridge and migrate one room at a time."""
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess as sp
+import sys
+
+from hub.mixed.revision import REVISION
+
+ROOT = Path(__file__).resolve().parent
+Z2M = ROOT / "zigbee2mqtt"
+BUILD = ROOT / "build"
+PYTHON = ROOT / ".venv/bin/python"
+
+
+def run(*command, cwd=ROOT):
+    sp.run(command, check=True, cwd=cwd)
+
+
+def setup(args):
+    sdk = args.sdk.resolve()
+    if not (sdk / "app/sensor/ewb-em357/sensor.ewp").is_file():
+        sys.exit("Expected the EM35x directory containing the EM357 sensor project")
+    arm = args.arm.resolve()
+    for tool in ("gcc", "objcopy", "size", "nm"):
+        if not os.access(arm / ("arm-none-eabi-" + tool), os.X_OK):
+            sys.exit(f"Missing arm-none-eabi-{tool} in {arm}")
+    run(sys.executable, "-m", "venv", ROOT / ".venv")
+    run(PYTHON, "-m", "pip", "install", "unicorn==2.1.4")
+    run("npm", "ci", "--ignore-scripts", cwd=Z2M)
+    BUILD.mkdir(exist_ok=True)
+    (BUILD / "paths.json").write_text(
+        json.dumps(dict(EM35X=str(sdk), ARM_BIN=str(arm)))
+    )
+
+
+def main():
+    os.umask(0o077)
+    os.environ["PYTHONPATH"] = str(ROOT)
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="action", required=True)
+    init = commands.add_parser("setup", help="Configure the external SDK and toolchain")
+    init.add_argument("--sdk", type=Path, required=True)
+    init.add_argument("--arm", type=Path, required=True, help="Arm GNU bin directory")
+    commands.add_parser("build", help="Compile the SDK 5 thermostat application")
+    test = commands.add_parser("test", help="Run offline checks against the last build")
+    test.add_argument(
+        "--bootloader",
+        type=Path,
+        help="Archived EM357 pilot thermostat loader for offline verification",
+    )
+    hub = commands.add_parser(
+        "hub", help="Build and rehearse a Rev C hub image on Debian"
+    )
+    for name in ("site", "output", "fat"):
+        hub.add_argument(name, type=Path)
+    for name in (
+        "backup",
+        "verify",
+        "site",
+        "install",
+        "restore-hub",
+        "status",
+        "migrate",
+        "connect",
+        "finalise",
+    ):
+        command = commands.add_parser(name)
+        if name != "verify":
+            command.add_argument("--ssh-config", required=True, type=Path)
+        if name in ("backup", "verify", "site", "install", "restore-hub"):
+            command.add_argument("--folder", required=True, type=Path)
+            command.add_argument("--key", required=True, type=Path)
+        if name in ("site", "migrate", "connect"):
+            command.add_argument("--site", required=True, type=Path)
+        if name == "site":
+            command.add_argument("--peer", help="Optional IPv4 address for the neoApp bridge client")
+            for opt in ("bind", "mac", "client", "hostkey"):
+                command.add_argument("--" + opt, required=True)
+        if name == "status":
+            command.add_argument(
+                "--check",
+                action="store_true",
+                help="Read all ten blocks from each migrated device and check the routes",
+            )
+        if name == "install":
+            command.add_argument("--image", required=True, type=Path)
+        if name in ("migrate", "connect"):
+            command.add_argument("--zone", required=True)
+        if name in ("install", "restore-hub", "migrate", "connect", "finalise"):
+            command.add_argument("--write", action="store_true")
+    args = parser.parse_args()
+    from hub import deployment, migration
+
+    if args.action == "verify":
+        return deployment.inspect(args.folder, args.key)
+    if args.action in ("backup", "site"):
+        return getattr(deployment, args.action)(args)
+    if args.action in ("install", "restore-hub"):
+        return deployment.flash(args)
+    if args.action == "status":
+        return migration.display(
+            migration.checked_status(args) if args.check else migration.status(args)
+        )
+    if args.action in ("migrate", "connect", "finalise"):
+        return getattr(migration, args.action)(args)
+    if args.action == "setup":
+        return setup(args)
+    if args.action == "hub":
+        return run(
+            "bash",
+            ROOT / "hub/image.sh",
+            args.site,
+            args.output,
+            args.fat,
+            cwd=Path.cwd(),
+        )
+    config = BUILD / "paths.json"
+    if not config.exists():
+        parser.error("Run ./neozigbee setup first")
+    paths = json.loads(config.read_text())
+    for name in ("ARM_BIN", "EM35X"):
+        os.environ[name] = paths[name]
+    if args.action == "build":
+        run(PYTHON, "-m", "sdk.build", cwd=ROOT / "firmware")
+        from firmware.ota import package
+
+        image = BUILD / "firmware/neostat.bin"
+        image.with_suffix(".ota").write_bytes(package(image.read_bytes()))
+        print(f"Built v{REVISION} for all devices in build/firmware/neostat.ota")
+    else:
+        run(PYTHON, "firmware/test_firmware.py")
+        loader = [args.bootloader.resolve()] if args.bootloader else []
+        run(PYTHON, "firmware/test_ota.py", *loader)
+        run(PYTHON, "-m", "unittest", "discover", "-s", "hub")
+        run("node", "--test", "hub/mixed/test-direct.mjs")
+
+
+if __name__ == "__main__":
+    main()

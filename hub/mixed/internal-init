@@ -1,0 +1,33 @@
+#!/bin/busybox sh
+# Loaded by the original U-Boot from the internal FAT partition.
+export PATH=/bin
+/bin/busybox --install -s /bin
+exec </dev/null >/dev/console 2>&1
+set -eu
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts /history /state
+mount -t devpts devpts /dev/pts
+for i in $(seq 1 15); do
+    test ! -b /dev/mmcblk1p4 || break
+    sleep 1
+done
+test "$(cat /sys/block/mmcblk1/device/type)" = MMC
+test "$(cat /sys/block/mmcblk1/mmcblk1p4/start)" = 1280000
+for n in 1 2 3; do blockdev --setro "/dev/mmcblk1p$n"; done
+mount -t ext4 -o nodev,nosuid,noexec,errors=remount-ro /dev/mmcblk1p4 /history
+cd /history/.neostat
+echo "PAYLOAD_SHA256  system.tgz" | sha256sum -c -
+mount -o bind /history/.neostat /state
+cd /
+tar xzf /state/system.tgz
+export PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1
+ip link set lo up
+echo 1 >/proc/sys/net/ipv6/conf/eth0/disable_ipv6
+head -1 /run/site/board.sha256 | sha256sum -c -
+sh /run/link/auto-init &
+while :; do
+    dropbear -F -E -s -j -k -p 2222 -r /etc/hostkey -P /run/dropbear.pid || :
+    sleep 5
+done

@@ -1,0 +1,36 @@
+# Connecting Zigbee2MQTT to neoApp
+
+I tested a Sonoff coordinator with Zigbee2MQTT. If you’re setting up a new network, follow the [Zigbee2MQTT getting started guide](https://www.zigbee2mqtt.io/guide/getting-started/) to connect the coordinator and MQTT broker and open the web interface. If you already have a network, use its existing coordinator and settings.
+
+The neoStat scans channels 11 to 26 and uses standard Zigbee joining. A network that requires a unique installation code won’t accept it. The thermostat can join any compatible network accepting devices during its two-minute search.
+
+## Install the converter
+
+The [site command](../README.md#back-up-and-install-the-hub-software) generates the converter from the addresses in your hub’s room list. The file in the source tree is a template.
+
+1. Find the Zigbee2MQTT data directory containing its `configuration.yaml`. Create `external_converters` there and copy `$P/site/neostat.mjs` from the VM into it.
+2. Copy `ca.crt`, `converter.crt`, `converter.key` and `direct.json` from `$P/site/tls/converter/` into `/config/neostat/` on the Zigbee2MQTT machine. These paths must be readable by the Zigbee2MQTT process. In Docker, mount that directory at `/config/neostat/` inside the container.
+3. In Zigbee2MQTT 2.11.0 and later, [enable external JavaScript](https://www.zigbee2mqtt.io/advanced/more/external_converters.html) in `configuration.yaml`. Add the setting to the existing `advanced` section if there is one.
+
+```yaml
+advanced:
+  enable_external_js: true
+```
+
+Restart Zigbee2MQTT and check the startup log for `neostat.mjs` and any loading errors. The converter opens a TLS connection to the neoHub on TCP port 8443 for each paired thermostat. The source IP seen by the hub must match `ZIGBEE_IP`, even if Zigbee2MQTT runs inside a container. The MQTT broker may be on another machine.
+
+[Move the first room](../README.md#move-a-room) once the converter is loaded.
+
+## Check a room
+
+Match the device’s IEEE address to the address printed by `migrate`. Once the interview completes, the model should be `neoStat-V2-standalone`. Refresh the local temperature in the device’s **Exposes** tab. For an [MQTT read](https://www.zigbee2mqtt.io/guide/usage/mqtt_topics_and_messages.html), the equivalent payload is `{"local_temperature":""}` on `zigbee2mqtt/FRIENDLY_NAME/get`, using the configured base topic and Zigbee2MQTT name. That name can differ from the room name in neoApp.
+
+For a heating zone, the reply includes `local_temperature`, `occupied_heating_setpoint` and `firmware_version`. A timeclock reports `timeclock: true` instead of a temperature. The read starts the bridge connection. Use the original neoApp room name for [the connect command](../README.md#move-a-room).
+
+The bridge checks all ten data blocks before switching the room. To change the target from neoApp, the thermostat must have a valid temperature reading and be in normal heating mode with no active hold or holiday. I tested heating and timeclock schedule edits in simulation. The converter’s explicit `sync_clock` command uses Europe/London time.
+
+## If the room stays offline
+
+* **Unrecognised device.** Compare the IEEE address with the one printed by `site`. Check the generated converter is loaded and the interview has completed.
+* **Readings in Zigbee2MQTT but no direct link.** Check the four files inside the running service, the IP addresses, both clocks and TCP port 8443. Restart Zigbee2MQTT after replacing the files, then request a fresh reading.
+* **Direct link available but the route check fails.** Compare the panel target and output with the values at handover. A scheduled change during the transfer can prevent the route being saved. See [recovery](recovery.md#if-a-transfer-stops).

@@ -1,0 +1,41 @@
+#!/bin/sh
+# Start from the verified payload with private state mounted at /state.
+set -eu
+umask 077
+cd /run/link
+for n in 2 3; do test "$(blockdev --getro /dev/mmcblk1p$n)" = 1; done
+mkdir -p /state /run/config /run/stock /run/zone
+mount -t ext4 -o ro,noload,nodev,nosuid /dev/mmcblk1p2 /run/stock
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec /dev/mmcblk1p3 /run/config
+sha256sum -c /run/site/board.sha256
+(cd /run/stock && sha256sum -c /run/link/vendor.sha256)
+test -f /state/live/often/dcb100
+test "$(df -k /state | tail -1 | awk '{print $4}')" -gt 32768
+cp -a /run/stock/. /run/zone/
+cd /run/zone
+mount -o bind /state/live var/local
+mkdir -p mix/bin mix/run mix/lib mix/usr/lib run
+cp /usr/bin/python3.13 mix/bin/
+cp /run/link/router.py /run/direct/adapter.py /run/link/inventory.py /run/link/revision.py mix/
+mv usr/bin/hmmlx mix/hmmlx
+cp /run/link/radio usr/bin/hmmlx
+chmod 755 usr/bin/hmmlx
+printf '#!/bin/sh\nexit 1\n' >/run/link/disabled
+chmod 755 /run/link/disabled
+while ! test -s /run/leased; do sleep 2; done
+cp /etc/resolv.conf run/resolv.conf
+python3.13 -B /run/link/verify.py
+# Do not run schedules with an uninitialised clock.
+while test "$(date +%s)" -lt "$(cat /run/site/built)"; do
+    timeout 25 chroot /run/zone /usr/sbin/ntpd -n -q -p ntp.ubuntu.com || :
+    sleep 3
+done
+if python3.13 -B -c 'import json, sys; sys.exit(json.load(open("/run/direct/direct.json"))["peer"] is None)'; then
+    sh /run/direct/supervise >>/run/direct/live.log 2>&1 &
+fi
+while :; do
+    python3.13 -B /run/link/verify.py --prepare
+    cp /state/mapping.json /run/zone/mix/run/mapping.json
+    unshare -p -f -m --mount-proc --propagation private sh /run/link/serve >>/run/link/app.log 2>&1 || :
+    sleep 10
+done

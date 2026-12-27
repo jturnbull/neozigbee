@@ -1,0 +1,40 @@
+#!/bin/busybox sh
+export PATH=/bin
+/bin/busybox --install -s /bin
+exec </dev/null >/dev/console 2>&1
+set -eu
+mount -t devtmpfs devtmpfs /dev
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mkdir -p /dev/pts
+mount -t devpts devpts /dev/pts
+for i in $(seq 1 15); do
+    [ -b /dev/mmcblk0p1 ] && [ -b /dev/mmcblk1p4 ] && break
+    sleep 1
+done
+[ "$(cat /sys/block/mmcblk0/device/type)" = SD ]
+[ ! -e /dev/mem ]
+if [ -b /dev/mmcblk1 ]; then
+    echo 1 >/sys/block/mmcblk1/force_ro
+    blockdev --setro /dev/mmcblk1
+    [ "$(blockdev --getro /dev/mmcblk1)" = 1 ]
+fi
+mount -t vfat -o ro,nodev,nosuid,noexec /dev/mmcblk0p1 /card
+cd /card
+echo "PAYLOAD_SHA256  lab.tgz" | sha256sum -c -
+cd /
+tar xzf /card/lab.tgz
+umount /card
+export PATH=/usr/bin:/bin PYTHONDONTWRITEBYTECODE=1
+hostname neo-sd
+test "$(cat /sys/block/mmcblk1/device/type)" = MMC
+mkdir -p /run/config /run/stock
+mount -t ext4 -o ro,noload,nodev,nosuid /dev/mmcblk1p2 /run/stock
+mount -t ext4 -o ro,noload,nodev,nosuid,noexec /dev/mmcblk1p3 /run/config
+ip link set lo up
+ip link set eth0 up
+udhcpc -f -i eth0 -s /run/link/lease -x hostname:neo-sd -A 5 >/run/dhcp.log 2>&1 &
+while :; do
+    dropbear -F -E -s -j -k -p 2222 -r /etc/hostkey -P /run/dropbear.pid || :
+    sleep 5
+done

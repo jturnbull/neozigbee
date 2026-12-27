@@ -1,0 +1,17 @@
+#!/bin/sh
+set -eu
+case "$1" in
+    deconfig)
+        rm -f /run/leased
+        ifconfig eth0 0.0.0.0
+        ;;
+    bound|renew)
+        ifconfig eth0 "$ip" netmask "$subnet" up
+        /usr/bin/ip route replace default via "${router%% *}" dev eth0
+        for ns in $dns; do echo "nameserver $ns"; done >/run/dns.new
+        test -s /run/dns.new
+        mv /run/dns.new /etc/resolv.conf
+        if test -d /run/zone/run; then cp /etc/resolv.conf /run/zone/run/resolv.conf; fi
+        echo "$ip" >/run/leased
+        ;;
+esac

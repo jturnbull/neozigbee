@@ -1,0 +1,6 @@
+// The EVK model routes MDIO through the second MAC. Test the first MAC's data path only.
+&fec1 {
+ /delete-property/ phy-handle;
+ /delete-node/ mdio;
+ fixed-link { speed = <100>; full-duplex; };
+};

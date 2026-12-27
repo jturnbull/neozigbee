@@ -1,0 +1,15 @@
+#!/bin/sh
+set -eu
+umask 077
+ip link set eth0 down
+ip link set dev eth0 address "$(cat /run/site/mac)"
+ip link set eth0 up
+hostname Neo-hub
+udhcpc -f -i eth0 -s /run/link/lease -x hostname:Neo-hub -A 5 >>/run/dhcp.log 2>&1 &
+sh /run/link/boot </dev/null >>/run/link/boot.log 2>&1 &
+while :; do
+    for log in /run/link/*.log /run/direct/*.log /run/dhcp.log; do
+        if test -f "$log" && test "$(wc -c <"$log")" -gt 2097152; then : >"$log"; fi
+    done
+    sleep 30
+done

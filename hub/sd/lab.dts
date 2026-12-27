@@ -1,0 +1,28 @@
+/dts-v1/;
+#include "imx6ul.dtsi"
+/ {
+ model = "neoHub V2 Rev C isolated bridge lab";
+ compatible = "fsl,imx6ul";
+ chosen { stdout-path = "serial0:115200n8"; bootargs = "console=ttymxc0,115200 panic=0 clk_ignore_unused"; };
+ memory@80000000 { device_type = "memory"; reg = <0x80000000 0x20000000>; };
+};
+&uart1 { pinctrl-names = "default"; pinctrl-0 = <&serial_pins>; status = "okay"; };
+&usdhc1 { pinctrl-names = "default"; pinctrl-0 = <&sd_pins>; bus-width = <4>; no-1-8-v; broken-cd; max-frequency = <25000000>; status = "okay"; };
+&iomuxc {
+ serial_pins: uart1grp { fsl,pins = <
+ MX6UL_PAD_UART1_TX_DATA__UART1_DCE_TX 0x1b0b1
+ MX6UL_PAD_UART1_RX_DATA__UART1_DCE_RX 0x1b0b1
+ >; };
+ sd_pins: sdgrp { fsl,pins = <
+ MX6UL_PAD_SD1_CMD__USDHC1_CMD 0x17059
+ MX6UL_PAD_SD1_CLK__USDHC1_CLK 0x10059
+ MX6UL_PAD_SD1_DATA0__USDHC1_DATA0 0x17059
+ MX6UL_PAD_SD1_DATA1__USDHC1_DATA1 0x17059
+ MX6UL_PAD_SD1_DATA2__USDHC1_DATA2 0x17059
+ MX6UL_PAD_SD1_DATA3__USDHC1_DATA3 0x17059
+ >; };
+};
+#include "net.dtsi"
+#ifdef QEMU
+#include "emulator.dtsi"
+#endif
