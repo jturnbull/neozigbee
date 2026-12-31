@@ -25,9 +25,36 @@ Restart Zigbee2MQTT and check the startup log for `neostat.mjs` and any loading 
 
 Match the device’s IEEE address to the address printed by `migrate`. Once the interview completes, the model should be `neoStat-V2-standalone`. Refresh the local temperature in the device’s **Exposes** tab. For an [MQTT read](https://www.zigbee2mqtt.io/guide/usage/mqtt_topics_and_messages.html), the equivalent payload is `{"local_temperature":""}` on `zigbee2mqtt/FRIENDLY_NAME/get`, using the configured base topic and Zigbee2MQTT name. That name can differ from the room name in neoApp.
 
-For a heating zone, the reply includes `local_temperature`, `occupied_heating_setpoint` and `firmware_version`. A timeclock reports `timeclock: true` instead of a temperature. The read starts the bridge connection. Use the original neoApp room name for [the connect command](../README.md#move-a-room).
+For a heating zone, the reply includes `local_temperature`, `occupied_heating_setpoint` and `firmware_version`. A timeclock reports `timeclock: true`, `timer_mode` and `timer_output`. The read starts the bridge connection. Use the original neoApp room name for [the connect command](../README.md#move-a-room).
 
 The bridge checks all ten data blocks before switching the room. To change the target from neoApp, the thermostat must have a valid temperature reading and be in normal heating mode with no active hold or holiday. I tested heating and timeclock schedule edits in simulation. The converter’s explicit `sync_clock` command uses Europe/London time.
+
+## MQTT commands with readback
+
+Any MQTT client can use the generated converter. A fresh status includes the device address in `neo_ieee` and a Unix timestamp in milliseconds in `neo_status_time`.
+
+To read a programme, publish a non-retained message to `zigbee2mqtt/FRIENDLY_NAME/set`. This JavaScript example builds the payload from a fresh status using Node.js.
+
+```js
+import { randomUUID } from "node:crypto";
+
+const request_id = randomUUID().replaceAll("-", "");
+const payload = JSON.stringify({
+  neozigbee_command: {
+    ieee: status.neo_ieee,
+    key: "read_programme",
+    value: null,
+    request_id,
+    expires: Date.now() + 15000,
+  },
+});
+```
+
+Subscribe to the room’s state topic before sending. Match `neo_receipt` to the request ID before using the reply. The converter checks the address and requires a future deadline within 30 seconds when the command starts. Keep the client and Zigbee2MQTT clocks synchronised.
+
+For a timer, use `timer_mode` with `auto`, `standby`, `away`, `override_on` or `override_off`. Both overrides last 30 minutes. A receipt confirms the device setting. Check `timer_output` separately for the reported output. If a receipt is missing, read the device state before retrying.
+
+Keep the broker private and restrict write access. The address check protects against a reassigned friendly name and provides no authentication.
 
 ## If the room stays offline
 

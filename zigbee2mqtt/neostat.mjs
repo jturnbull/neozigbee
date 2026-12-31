@@ -96,6 +96,73 @@ const installer = {
   floor_limit: [7, 20, 45, "°C"],
   preheat_hours: [8, 0, 5, "h"],
 };
+function timerState(b) {
+  requireThat(!heating(b), "Expected a timer");
+  const hold = b[2] & 128 ? b[7] * 60 + b[8] : 0;
+  const holiday = b[1] & 8 && (b[10] || b[48] || b[49]);
+  const away = Boolean(b[1] & 4), standby = Boolean(b[1] & 1);
+  const timer_mode = away || holiday ? (standby ? "standby" : "away")
+    : hold ? (b[9] ? "override_on" : "override_off") : standby ? "standby" : "auto";
+  return {
+    timeclock: true, device_temperature: tenths(b, 11), timer_output: Boolean(b[1] & 128), timer_mode,
+    hold_minutes: hold, programme_override: Boolean(b[5] & 8),
+    setback_mode: away ? "away" : standby ? "frost" : "normal",
+    programme_mode: Object.keys(groups).find(name => groups[name] === (b[6] & 224)),
+  };
+}
+
+async function setTimerMode(ep, value) {
+  const override = value === "override_on" || value === "override_off";
+  requireThat(override || ["auto", "away", "standby"].includes(value), "Invalid timer mode");
+  const available = b => !heating(b) && (b[2] & 16) && !(b[5] & 1) &&
+    !(b[1] & 8 && (b[10] || b[48] || b[49]));
+  let current = await read(ep, status);
+  requireThat(available(current), "Check network, power and holiday before changing timer");
+  const initial = timerState(current);
+  if (initial.timer_mode === value && !override && !initial.hold_minutes && !(current[1] & 5)) return initial;
+  // Byte 2 also carries the network bit. Never issue a write with it clear.
+  const changeHold = async enabled => {
+    requireThat(available(current), "Timer unavailable");
+    const flags = enabled ? current[2] | 128 : current[2] & ~128;
+    if (flags !== current[2])
+      current = await update(ep, status, 2, Buffer.from([flags]),
+        x => available(x) && !((x[2] ^ flags) & 133));
+  };
+  if (!override) await changeHold(false);
+  const setback = value === "standby" ? 1 : value === "away" ? 4 : 0;
+  if ((current[1] & 5) !== setback) {
+    const flags = (current[1] & ~5) | setback;
+    current = await update(ep, status, 1, Buffer.from([flags]),
+      x => available(x) && !((x[1] ^ flags) & 29));
+  }
+  if (override) {
+    const duration = Buffer.from([0, 30, Number(value === "override_on")]);
+    current = await update(ep, status, 7, duration,
+      x => available(x) && !(x[1] & 5) && x.subarray(7, 10).equals(duration));
+    await changeHold(true);
+  }
+  const state = timerState(current);
+  requireThat(state.timer_mode === value, "Timer mode did not take effect");
+  return state;
+}
+
+async function readProgramme(ep) {
+  const b = await read(ep, status);
+  if (heating(b)) return refreshProgramme(ep, b);
+  const state = timerState(b);
+  const rows = [];
+  if (state.programme_mode !== "disabled") {
+    const count = state.programme_mode === "weekly" ? 4 : 1;
+    for (let i = 0; i < count; ++i) {
+      const bytes = await read(ep, 262 + i);
+      for (let j = 0; j < bytes.length; j += 16) rows.push([...bytes.subarray(j, j + 16)]);
+    }
+  }
+  const after = await read(ep, status);
+  requireThat(after[6] === b[6], "Timer layout changed");
+  return { ...timerState(after), timer_days: rows };
+}
+
 function statusState(b, allowFahrenheit = false) {
   const { grouping, count } = mode(b, allowFahrenheit);
   const selection = sensors[b[35] & 31];
@@ -741,11 +808,13 @@ export default {
         // MQTT state includes cached fields. Mark only the block actually read.
         const receipt = msg.type === "commandReadResult" ? { read_block: id, read_time: Date.now() } : {};
         if (id === status) {
+          const identity = { neo_ieee: msg.device.ieeeAddr, neo_status_time: Date.now() };
           if (!heating(b)) {
             latest.delete(msg.endpoint);
-            return { ...receipt, timeclock: true };
+            stopCountdown(msg.endpoint);
+            return { ...receipt, ...identity, ...timerState(b) };
           }
-          const current = statusState(b);
+          const current = { ...statusState(b), ...identity, timeclock: false };
           latest.set(msg.endpoint, mode(b));
           trackCountdown(msg.endpoint, current);
           if (msg.type === "commandReport") return localStatus(msg.endpoint, b, current, publish);
@@ -761,8 +830,25 @@ export default {
   toZigbee: [
     ...(hubReads ? [hubCommands] : []),
     {
-      key: [...new Set([...setters, ...statusFields, ...configFields])],
+      key: [...new Set([...setters, ...statusFields, ...configFields, "neozigbee_command"])],
       async convertSet(ep, key, value, meta) {
+        // A friendly name may have been reassigned since Home Assistant subscribed.
+        if (key === "neozigbee_command") {
+          requireThat(value?.ieee === meta.device.ieeeAddr &&
+            ["timer_mode", "read_programme", "occupied_heating_setpoint", "setback_mode",
+             "hold_minutes", "holiday_minutes", "hold_temperature", "adjustment_limit",
+             "frost_temperature", "output_delay", "switching_differential", "preheat_hours"].includes(value.key) &&
+            /^[a-f0-9]{32}$/.test(value.request_id), "Invalid neoZigbee command");
+          return serial(ep, async () => {
+            requireThat(Number.isSafeInteger(value.expires) && value.expires > Date.now() &&
+              value.expires <= Date.now() + 30000, "Expired neoZigbee command");
+            let state;
+            if (value.key === "timer_mode") state = await setTimerMode(ep, value.value);
+            else if (value.key === "read_programme") state = await readProgramme(ep);
+            else state = await set(ep, value.key, value.value, { ...meta.state });
+            return { state: { ...state, neo_receipt: value.request_id } };
+          });
+        }
         const baseline = { ...meta?.state };
         return serial(ep, async () => ({ state: await set(ep, key, value, baseline) }));
       },
