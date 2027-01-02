@@ -1,16 +1,18 @@
 # neoZigbee
 
-Heatmiser’s neoStat thermostats use Zigbee to create a mesh network around your house, and the neoHub connects them all to neoApp, which lets you control the heating from your phone.
+Zigbee is a wireless standard that lets devices such as light bulbs and thermostats form a mesh network around your house. Heatmiser’s neoStat thermostats use Zigbee to talk to the neoHub, which lets you control the heating from your phone using neoApp.
 
-However, if you already have a Zigbee network in your house, the neoStats will not connect to that network, and you now have two competing Zigbee networks.
+If you already have a Zigbee network, you might expect to be able to add your neoStats to it. However, Heatmiser’s firmware only lets them join the neoHub’s own network, so you end up running two Zigbee networks in the same house.
 
-**neoZigbee lets you move your neoStat V2s to your own Zigbee network, one room at a time, and keep using neoApp.**
+**neoZigbee lets you move your neoStat V2s to your own Zigbee network, one room at a time.** The new firmware uses standard Zigbee pairing, so the thermostats can join a compatible network without Zigbee2MQTT.
+
+To keep using neoApp, you’ll need [Zigbee2MQTT](docs/zigbee2mqtt.md), which is software that manages a Zigbee network through a device called a coordinator. Once a thermostat leaves the neoHub’s network, the hub can’t reach it using its own radio. Our converter runs inside Zigbee2MQTT so the hub can read the temperature and change the heating programme through your coordinator instead.
 
 ## How it works
 
 The neoHub can boot from a microSD card, so we’ll run a temporary Linux system on it to back up the hub and install the new software. Once the hub is running from its own storage again, we’ll use its Zigbee radio to send new firmware to the thermostats without taking them off the wall.
 
-When the thermostat restarts, the hub asks it to leave Heatmiser’s network and you open pairing on your own coordinator. The thermostat still runs its heating programme locally. A bridge on the hub passes commands and readings between Heatmiser’s software and Zigbee2MQTT, so the room stays where it was in the app.
+When the thermostat restarts, the hub asks it to leave Heatmiser’s network and you open pairing on your own coordinator. The thermostat still runs its heating programme locally. A bridge on the hub exchanges commands and readings directly with the converter over an encrypted connection, so the room stays where it was in the app.
 
 Once you’ve checked that every room works through the bridge, you can [retire the original Zigbee network](#retire-the-original-network). The neoHub then talks to Zigbee2MQTT over Ethernet and your coordinator handles the radio traffic.
 
