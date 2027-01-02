@@ -32,7 +32,7 @@ for f in "$@"; do
 done
 ln -sfn /proc/self/fd dev/fd
 ln -sfn /proc/self/fd/2 dev/stderr
-# No hardware reset, button actions or LEDs while assessing the mixed bridge.
+# Substitute GPIO files so the hub application cannot reset hardware, read buttons or drive LEDs.
 touch sys/class/gpio/export sys/class/gpio/unexport
 for n in $(seq 0 159); do
     mkdir -p sys/class/gpio/gpio"$n"

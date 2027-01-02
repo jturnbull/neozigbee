@@ -14,4 +14,4 @@ jobs:
         with:
           node-version: 22
       - run: python -m unittest discover -s hub
-      - run: node --test hub/mixed/test-direct.mjs
+      - run: node --test hub/mixed/test-direct.mjs zigbee2mqtt/test-commands.mjs

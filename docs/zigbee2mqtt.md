@@ -27,7 +27,7 @@ Match the device’s IEEE address to the address printed by `migrate`. Once the 
 
 For a heating zone, the reply includes `local_temperature`, `occupied_heating_setpoint` and `firmware_version`. A timeclock reports `timeclock: true`, `timer_mode` and `timer_output`. The read starts the bridge connection. Use the original neoApp room name for [the connect command](../README.md#move-a-room).
 
-The bridge checks all ten data blocks before switching the room. To change the target from neoApp, the thermostat must have a valid temperature reading and be in normal heating mode with no active hold or holiday. I tested heating and timeclock schedule edits in simulation. The converter’s explicit `sync_clock` command uses Europe/London time.
+The bridge checks all ten data blocks before switching the room. To change the target from neoApp, the thermostat must have a valid temperature reading and be in normal heating mode with no active hold or holiday. I tested heating and timeclock schedule edits in simulation. The [MQTT commands](#mqtt-commands-with-readback) are tested against a simulated thermostat. The converter’s explicit `sync_clock` command uses Europe/London time.
 
 ## MQTT commands with readback
 
@@ -52,7 +52,26 @@ const payload = JSON.stringify({
 
 Subscribe to the room’s state topic before sending. Match `neo_receipt` to the request ID before using the reply. The converter checks the address and requires a future deadline within 30 seconds when the command starts. Keep the client and Zigbee2MQTT clocks synchronised.
 
-For a timer, use `timer_mode` with `auto`, `standby`, `away`, `override_on` or `override_off`. Both overrides last 30 minutes. A receipt confirms the device setting. Check `timer_output` separately for the reported output. If a receipt is missing, read the device state before retrying.
+Set `key` and `value` to one of these. Send numbers as JSON numbers. `switching_differential` takes a string.
+
+| Key | Zone | Value |
+| --- | --- | --- |
+| `read_programme` | Both | `null` |
+| `timer_mode` | Timer | `auto`, `standby`, `away`, `override_on` or `override_off` |
+| `occupied_heating_setpoint` | Heating | 5 to 30 °C in steps of 0.5 |
+| `hold_temperature` | Heating | 5 to 30 °C in steps of 0.5 |
+| `hold_minutes` | Heating | 0 to 5,999. Use 0 to cancel. |
+| `holiday_minutes` | Heating | 0 to 143,999. Use 0 to cancel. |
+| `setback_mode` | Heating | `normal`, `frost` or `away` |
+| `frost_temperature` | Heating | 7 to 17 °C in whole degrees |
+| `adjustment_limit` | Heating | 0 to 10 °C in whole degrees. 0 removes the limit. |
+| `output_delay` | Heating | 0 to 15 minutes |
+| `switching_differential` | Heating | `"0.5"`, `"1"`, `"2"` or `"3"` °C |
+| `preheat_hours` | Heating | 0 to 5 hours |
+
+Set `hold_temperature` before starting a hold with `hold_minutes`. Cancel any hold or holiday before changing `setback_mode`. The target can’t be changed during a holiday or while a setback is active, and has to stay within the adjustment limit.
+
+Both timer overrides last 30 minutes. A receipt confirms the device setting. Check `timer_output` separately for the reported output. If a receipt is missing, read the device state before retrying.
 
 Keep the broker private and restrict write access. The address check protects against a reassigned friendly name and provides no authentication.
 

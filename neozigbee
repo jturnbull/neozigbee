@@ -136,7 +136,7 @@ def main():
         loader = [args.bootloader.resolve()] if args.bootloader else []
         run(PYTHON, "firmware/test_ota.py", *loader)
         run(PYTHON, "-m", "unittest", "discover", "-s", "hub")
-        run("node", "--test", "hub/mixed/test-direct.mjs")
+        run("node", "--test", "hub/mixed/test-direct.mjs", "zigbee2mqtt/test-commands.mjs")
 
 
 if __name__ == "__main__":

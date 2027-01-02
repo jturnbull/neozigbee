@@ -44,6 +44,14 @@ On an unpaired neoStat running v40, open joining on the intended coordinator. Br
 
 To leave an existing network deliberately on v40, select the power symbol and hold **✓** to enter standby. With **SETUP** highlighted in standby, hold **✓** for about ten seconds until the mesh icon clears. This preserves the local programme.
 
+## If you need to reinstall the hub software
+
+The `site` and `install` commands only work on a hub without existing bridge data. Both stop if they find a `.neostat` directory on partition 4. The installer creates it before replacing the boot partition, so an installation that fails partway can block the next attempt. Restoring the original boot files doesn’t remove it.
+
+The hub’s IP address, its MAC address and the Zigbee2MQTT host’s IP address are all built into the installed image. Keep both DHCP reservations. If the hub gets a different address, its application won’t start and neoApp goes offline. If the Zigbee2MQTT host’s address changes, the hub refuses its connections. Putting the original address back fixes either.
+
+There’s no command to remove the bridge data, change the addresses or upgrade an installed hub in this release. Keep the whole private directory, because the bridge data on the hub includes its room routes.
+
 ## If you need the original hub boot files
 
 The restore command replaces the hub’s boot partition only. It leaves the bridge data on partition 4 and doesn’t undo thermostat firmware changes, restore radio pairing or return migrated rooms to neoApp. A migrated room needs the bridge for neoApp control. There’s no automated return to stock thermostat firmware in this release.

@@ -19,7 +19,7 @@ sudo apt-get install unzip build-essential gcc-arm-linux-gnueabihf bison flex bc
 cd "$HOME"
 sha256sum -c SHA256SUMS
 unzip neozigbee-source.zip
-cd neozigbee-0.1.2
+cd neozigbee-0.1.3
 mkdir -p build/bb build/firmware
 (cd build/bb && apt-get download busybox-static:armhf && dpkg-deb -x busybox-static*.deb .)
 bash hub/sd/packages.sh
@@ -110,6 +110,16 @@ To resume in a new shell, restore the exports above and set `ROOM` to the origin
 ./neozigbee verify --folder "$P/backup" --key "$P/identity"
 ./neozigbee status --ssh-config "$P/ssh"
 ```
+
+## When the certificates expire
+
+The `site` command issues the certificates for the connection between the hub and Zigbee2MQTT. They last 1,095 days, about three years. After that the bridge can’t connect and neoApp loses the migrated rooms. The thermostats keep running their programmes. To see the expiry date, run
+
+```sh
+openssl x509 -noout -enddate -in "$P/site/tls/converter/converter.crt"
+```
+
+There’s no renewal command in this release. The signing key is deleted once the certificates are issued, and the hub’s copy is inside the installed image, so replacing the files in Zigbee2MQTT isn’t enough. The installer [can’t run a second time](recovery.md#if-you-need-to-reinstall-the-hub-software).
 
 ## How the card boots
 

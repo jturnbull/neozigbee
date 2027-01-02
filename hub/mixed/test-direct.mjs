@@ -58,12 +58,6 @@ test("timeclock reads preserve bytes and heating edits are refused", async () =>
   Object.assign(r.command,{before:data.toString("hex"),target:18});
   assert.equal((await run(1,{},r)).error,true);
   assert.equal(writes,0);
-  data[0]=39;
-  assert.equal((await run(1,{},request())).hex,data.toString("hex"));
-  data[0]=38;
-  assert.equal((await run(1,{},request())).hex,data.toString("hex"));
-  data[0]=37;
-  assert.equal((await run(1,{},request())).hex,data.toString("hex"));
   data[0]=35;
   assert.equal((await run(1,{},request())).error,true);
 });

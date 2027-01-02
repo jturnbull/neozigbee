@@ -8,8 +8,8 @@ from threading import Event, Thread
 from time import monotonic
 import unittest
 
-from mixed.router import Router, frames, resolve, dispatch
-from mixed.inventory import routes
+from mixed.router import Router, frames, dispatch
+from mixed.inventory import resolve, routes
 from mixed.revision import REVISION
 
 
@@ -217,46 +217,41 @@ class Mixed(unittest.TestCase):
             self.assertFalse(any(any(blocks[k]) for k in (259, 260, 261)))
             self.assertEqual(blocks[257][45], 0)
 
-    def test_clock_sync_cannot_revive_stale_heating_overrides(self):
+    def test_clock_sync(self):
         frame = bytes.fromhex("044701000a360410203040") + bytes(60)
-        for version in (37, 38, 39, 40):
-            for heat in (False, True):
-                zone = self.setup_hold()
-                zone[0], zone[6] = version, 64 + heat
-                self.router.submit(read(1))
-                self.finish()
-                calls = []
+        for heat in (False, True):
+            zone = self.setup_hold()
+            zone[6] = 64 + heat
+            self.router.submit(read(1))
+            self.finish()
+            calls = []
 
-                def exchange(command):
-                    calls.append(command)
-                    data = bytearray(59)
-                    if "offset" in command:
-                        data[54:58] = bytes.fromhex(command["hex"])
-                    return bytes(data)
+            def exchange(command):
+                calls.append(command)
+                data = bytearray(59)
+                if "offset" in command:
+                    data[54:58] = bytes.fromhex(command["hex"])
+                return bytes(data)
 
-                self.router.exchange = exchange
-                self.router.submit(frame)
-                self.finish()
-                unsafe = version < 40 and heat
-                self.assertEqual(self.app[-1][5], 134 if unsafe else 0)
-                self.assertEqual(len(calls), 0 if unsafe else 2)
+            self.router.exchange = exchange
+            self.router.submit(frame)
+            self.finish()
+            self.assertEqual(self.app[-1][5], 0)
+            self.assertEqual(len(calls), 2)
 
     def test_clock_report_after_poll(self):
         clock = bytes(range(59))
-        for version in (37, 38, 39, 40):
-            for heat in (False, True):
-                zone = bytearray(status())
-                zone[0], zone[6] = version, 64 + heat
-                self.router.exchange = lambda cmd: bytes(zone) if cmd["block"] == 257 else clock
-                self.router.clock_pending = True
-                self.app.clear()
-                self.router.submit(read(1))
-                self.router.submit(read(1))
-                self.finish()
-                self.assertEqual([f[0] for f in self.app],
-                                 [1, 7, 1] if version == 40 or not heat else [1, 1])
-                if len(self.app) == 3:
-                    self.assertEqual(self.app[1], bytes.fromhex("07 41 01 00 0a 00") + clock)
+        for heat in (False, True):
+            zone = bytearray(status())
+            zone[6] = 64 + heat
+            self.router.exchange = lambda cmd: bytes(zone) if cmd["block"] == 257 else clock
+            self.router.clock_pending = True
+            self.app.clear()
+            self.router.submit(read(1))
+            self.router.submit(read(1))
+            self.finish()
+            self.assertEqual([f[0] for f in self.app], [1, 7, 1])
+            self.assertEqual(self.app[1], bytes.fromhex("07 41 01 00 0a 00") + clock)
 
     def test_report_retries_after_clock_read_failure(self):
         clocks = iter([b"", bytes(59)])

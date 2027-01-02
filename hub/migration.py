@@ -5,7 +5,7 @@ import subprocess as sp
 import struct
 import time
 from .deployment import ROOT, MIXED, archive_files, connection, checksum, OTA
-from .mixed.revision import REVISION, SUPPORTED
+from .mixed.revision import REVISION
 from .mixed.inventory import identities
 from firmware.ota import verify_shared
 
@@ -97,7 +97,7 @@ def validate(state, zones):
         slot = state["mapping"]["inventory"][zone]
         blocks = state["blocks"][state["ids"][zone]]
         b = bytes.fromhex(blocks[0])
-        if len(blocks) != 10 or b[0] not in SUPPORTED or b[36] != 12 or b[1] & 16:
+        if len(blocks) != 10 or b[0] != REVISION or b[36] != 12 or b[1] & 16:
             raise ValueError("Unexpected thermostat revision, model or units")
         if bool(b[6] & 1) == (slot in state["timers"]):
             raise ValueError("Changed timeclock mode")

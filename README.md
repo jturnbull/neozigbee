@@ -6,7 +6,7 @@ If you already have a Zigbee network, you might expect to be able to add your ne
 
 **neoZigbee lets you move your neoStat V2s to your own Zigbee network, one room at a time.** The new firmware uses standard Zigbee pairing, so the thermostats can join a compatible network without Zigbee2MQTT.
 
-To keep using neoApp, you’ll need [Zigbee2MQTT](docs/zigbee2mqtt.md), which is software that manages a Zigbee network through a device called a coordinator. Once a thermostat leaves the neoHub’s network, the hub can’t reach it using its own radio. Our converter runs inside Zigbee2MQTT so the hub can read the temperature and change the heating programme through your coordinator instead.
+To keep using neoApp, you’ll need [Zigbee2MQTT](docs/zigbee2mqtt.md), which is software that manages a Zigbee network through a device called a coordinator. Once a thermostat leaves the neoHub’s network, the hub can’t reach it using its own radio. Our converter runs inside Zigbee2MQTT so the hub can read the temperature and change the heating programme through your coordinator instead. Without it, a thermostat you move still runs its programme and works from the panel, but you lose neoApp control of that room. neoZigbee doesn’t include a converter for other Zigbee software.
 
 ## How it works
 
@@ -20,7 +20,8 @@ Once you’ve checked that every room works through the bridge, you can [retire 
 
 * Heatmiser neoStat V2 thermostats running stock v35 with Celsius selected and a [neoHub V2 Rev C](docs/hardware.md) running 2218 with `004GA0` storage.
 * A microSD card of at least 256 MiB and a card reader.
-* A Zigbee PRO coordinator that accepts standard joining, [Zigbee2MQTT](docs/zigbee2mqtt.md) and an MQTT broker.
+* A Zigbee PRO coordinator that accepts standard joining.
+* [Zigbee2MQTT](docs/zigbee2mqtt.md) and an MQTT broker to keep using neoApp. This guide assumes you have both.
 * A computer to build the firmware and a [Debian 13 ARM64 VM](docs/hub.md) to build the card and install the hub software.
 
 ## Before opening the hub
@@ -30,12 +31,12 @@ Download `neozigbee-source.zip` and `SHA256SUMS` from [Releases](https://github.
 ```sh
 shasum -a 256 -c SHA256SUMS
 unzip neozigbee-source.zip
-cd neozigbee-0.1.2
+cd neozigbee-0.1.3
 ```
 
 Run the rest of the commands from the directory containing `./neozigbee`. The build computer needs Python 3.10 or later with venv and pip, a C compiler, Node 22 and npm.
 
-While the original hub is online, find its Ethernet MAC address in your router’s DHCP leases and reserve its current IPv4 address. Reserve the Zigbee2MQTT host’s address too. We’ll use both addresses when we [prepare the hub configuration](docs/hub.md#connect-to-the-hub).
+While the original hub is online, find its Ethernet MAC address in your router’s DHCP leases and reserve its current IPv4 address. Reserve the Zigbee2MQTT host’s address too. Both are built into the hub image and [can’t be changed after installation](docs/recovery.md#if-you-need-to-reinstall-the-hub-software). We’ll use them when we [prepare the hub configuration](docs/hub.md#connect-to-the-hub).
 
 ## Build the thermostat firmware
 

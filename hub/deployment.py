@@ -299,6 +299,6 @@ tar cf - ."""
         from .mixed.compose import compose
         from zigbee2mqtt.render import render_devices
 
-        (root / "neostat.mjs").write_text(compose(render_devices(addresses, {})))
+        (root / "neostat.mjs").write_text(compose(render_devices(addresses)))
     for zone, address in zip(inventory, addresses):
         print(zone, address)

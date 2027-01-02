@@ -1,13 +1,8 @@
 // Personalise with render.py. The fingerprint is restricted to commissioned devices.
-import { createHash } from "node:crypto";
 import { deviceAddCustomCluster } from "zigbee-herdsman-converters/lib/modernExtend";
 import { presets as e, access as a } from "zigbee-herdsman-converters/lib/exposes";
 
-// Enable only in an isolated bridge build. Raw replies are visible to MQTT subscribers.
-const hubReads = false;
-const hubWrites = false;
 const addresses = "DEVICE_ADDRESSES";
-const profiles = "PROFILE_LIBRARY";
 const days = "sunday monday tuesday wednesday thursday friday saturday".split(" ");
 const keys = days.map((d) => "schedule_" + d);
 const status = 0x101,
@@ -76,7 +71,7 @@ const tenths = (b, i) =>
     : (10 * b.readInt8(i) + b.readInt8(i + 1)) / 10;
 const groups = { disabled: 0, daily: 32, "5+2": 64, weekly: 128 };
 function heating(b, allowFahrenheit = false) {
-  requireThat([37, 38, 39, NEO_REVISION].includes(b[0]) && b[36] === 12 && (allowFahrenheit || !(b[1] & 16)), "Unexpected thermostat");
+  requireThat(b[0] === NEO_REVISION && b[36] === 12 && (allowFahrenheit || !(b[1] & 16)), "Unexpected thermostat");
   return Boolean(b[6] & 1);
 }
 function mode(b, allowFahrenheit = false) {
@@ -284,7 +279,7 @@ function encode(value, count) {
     return [unused ? 24 : h, unused ? 0 : min, Math.floor(t) + (Number.isInteger(t) ? 0 : 128)];
   });
 }
-async function programme(ep, info, baseline, changes, expected) {
+async function programme(ep, info, baseline, changes) {
   // v35 gathers a partial window into a packed prefix. Always start at
   // the first triple of the edited row and include all preceding slots.
   const plans = new Map();
@@ -294,7 +289,6 @@ async function programme(ep, info, baseline, changes, expected) {
     const triples = encode(value, info.count);
     if (!plans.has(id)) {
       const before = await read(ep, id);
-      if (expected) requireThat(before.equals(expected), "Stale neoHub block");
       plans.set(id, { before, after: Buffer.from(before), start: before.length, end: 0 });
     }
     const plan = plans.get(id),
@@ -465,20 +459,6 @@ async function set(ep, key, value, baseline) {
     result.programme_receipt = [token, info.grouping, info.count, day, row].join("|");
     return result;
   }
-  if (key === "apply_profile") {
-    requireThat(
-      Object.hasOwn(profiles, value) && info.count === 4 && ["5+2", "weekly"].includes(info.grouping),
-      "Requires a four-period 5+2 or weekly programme",
-    );
-    const profile = profiles[value];
-    const targets = info.grouping === "weekly" ? days.map((_, i) => i) : [0, 1];
-    return programme(
-      ep,
-      info,
-      baseline,
-      targets.map((d) => [d, profile[d === 0 || d === 6 ? "sunday" : "monday"]]),
-    );
-  }
   if (key === "sync_clock") {
     requireThat(value === "sync", "Expected sync");
     const old = await read(ep, config),
@@ -583,14 +563,13 @@ async function set(ep, key, value, baseline) {
   return setTemperature(ep, b, info, key, v);
 }
 
-async function setTemperature(ep, b, info, key, v, expected) {
+async function setTemperature(ep, b, info, key, v) {
   requireThat(key === "occupied_heating_setpoint" || key === "hold_temperature", "Unsupported setting");
   requireThat(v >= 5 && v <= 30 && Number.isInteger(v * 2), "Invalid setpoint");
   if (key === "occupied_heating_setpoint")
     requireThat(!(b[1] & 5) && !statusState(b).holiday_minutes && !(b[5] & 1), "Refusing to change a setback level through the normal target");
   if (statusState(b)[key] === v) return statusState(b);
   if (key === "occupied_heating_setpoint") await checkAdjustment(ep, b, info, v);
-  if (expected) requireThat((await read(ep, status)).equals(expected), "Stale neoHub block");
   const offset = key === "hold_temperature" ? 9 : 13;
   const bytes = offset === 9 ? [Math.floor(v) + (v % 1 ? 128 : 0)] : [Math.floor(v), v % 1 ? 5 : 0];
   return statusState(await update(ep, status, offset, Buffer.from(bytes), (x) => statusState(x)[key] === v));
@@ -629,108 +608,10 @@ const setters = [
   "switching_differential",
   ...Object.keys(installer),
   "sync_clock",
-  "apply_profile",
   "refresh_programme",
   "save_programme",
   ...keys,
 ];
-async function routeTable(source) {
-  const rows = await source.routingTable();
-  const active = rows.filter((r) => r.status === "ACTIVE");
-  requireThat(rows.every((r) => typeof r.status === "string" && r.status !== "UNKNOWN") &&
-    active.every((r) => [r.destinationAddress, r.nextHopAddress].every((v) =>
-      Number.isInteger(v) && v >= 0 && v < 0xfff8)), "Invalid routing table");
-  return { rows, active };
-}
-function soleHop(table, dst) {
-  const hops = new Set(table.filter(r => r.destinationAddress === dst).map(r => r.nextHopAddress));
-  return hops.size === 1 ? hops.values().next().value : undefined;
-}
-
-// Read the Basic cluster version of one known lighting router or plug.
-// This measures a reply and the surrounding routes, not the packet's MAC hops.
-async function roundTrip(device, coordinator, candidates, pilotAddress) {
-  const models = new Set(["TS011F", "TS0502B", "RGBW", "TRADFRI bulb E14 WS candle 470lm",
-    "TLSR82xx", "ESMLFzm_w6_TW", "C-ZB-LC20v2-CCT"]);
-  const peers = candidates.map(dst => ({dst, peer: device.constructor.byNetworkAddress(dst)}));
-  peers.sort((a, b) => (b.peer?.lastSeen ?? 0) - (a.peer?.lastSeen ?? 0));
-  for (const {dst, peer} of peers) {
-    if (peer?.type !== "Router" || peer.networkAddress !== dst || !models.has(peer.modelID) ||
-        peer.interviewState !== "SUCCESSFUL" || peer.ieeeAddr === device.ieeeAddr ||
-        !/^0x[0-9a-f]{16}$/i.test(peer.ieeeAddr)) continue;
-    const endpoint = peer.endpoints.find(ep => ep.inputClusters.includes(6) && ep.inputClusters.includes(0));
-    if (!endpoint) continue;
-    const identity = peer.ieeeAddr;
-    const start = Date.now();
-    const reply = await endpoint.read("genBasic", ["zclVersion"], {disableRecovery: true, timeout: 6000});
-    requireThat(Number.isInteger(reply.zclVersion) && reply.zclVersion > 0 && reply.zclVersion < 255,
-      "Missing Basic cluster version");
-    const elapsed = Date.now() - start;
-    const pilotAfter = await routeTable(device);
-    const final = await routeTable(coordinator);
-    requireThat(device.networkAddress === pilotAddress && peer.networkAddress === dst &&
-      device.constructor.byNetworkAddress(dst)?.ieeeAddr === identity, "Router identity changed");
-    const stable = soleHop(final.active, dst) === pilotAddress && soleHop(pilotAfter.active, dst) === dst;
-    // Correlate the private capture inventory with this single Basic read.
-    const tag = createHash("sha256").update([start, dst, identity.toLowerCase()].join("|")).digest("hex");
-    return {pilot_roundtrip: true, pilot_path_stable: stable, pilot_reply_ms: elapsed,
-      pilot_read_start: start, pilot_peer_tag: tag};
-  }
-  return {pilot_roundtrip: false, pilot_path_stable: false, pilot_reply_ms: null,
-    pilot_read_start: null, pilot_peer_tag: null};
-}
-
-// Only the two edits exercised in the isolated 2218 bench are accepted.
-async function hubEdit(ep, {block, offset, hex, before}) {
-  const target = block === status;
-  requireThat((target || block >= 258 && block <= 261) && (target ? offset === 13 : offset === 0 || offset === 12 && block < 261) &&
-    typeof hex === "string" && hex.length === (target ? 4 : 24) && /^[0-9a-f]+$/.test(hex) &&
-    typeof before === "string" && before.length === sizes[block - status] * 2 && /^[0-9a-f]+$/.test(before),
-    "Invalid neoHub edit");
-  const bytes = Buffer.from(hex, "hex");
-  const expected = Buffer.from(before, "hex");
-  const current = await read(ep, status);
-  const info = mode(current);
-  if (target) {
-    requireThat(current.equals(expected), "Stale neoHub block");
-    requireThat(!(current[2] & 128) && !(current[1] & 8), "Hold or holiday active");
-    requireThat(bytes[1] === 0 || bytes[1] === 5, "Invalid target fraction");
-    await setTemperature(ep, current, info, "occupied_heating_setpoint", bytes[0] + bytes[1] / 10, expected);
-    const result = await read(ep, status);
-    requireThat(result.subarray(13, 15).equals(bytes), "Target readback mismatch");
-    return result;
-  }
-  const day = (block - 258) * 2 + offset / 12;
-  requireThat(info.count === 4 && rowFor(info.grouping, day) === day, "Invalid four-period row");
-  bytes.copy(expected, offset);
-  const value = decodeRow(expected, day, 4);
-  const original = Buffer.from(before, "hex");
-  requireThat(value !== null, "Invalid neoHub programme");
-  const baseline = {programme_mode: info.grouping, periods_per_day: 4, [keys[day]]: decodeRow(original, day, 4)};
-  await programme(ep, info, baseline, [[day, value]], original);
-  const result = await read(ep, block);
-  requireThat(result.equals(expected), "Programme readback mismatch");
-  return result;
-}
-
-const hubCommands = {
-  key: hubWrites ? ["neohub_read", "neohub_write"] : ["neohub_read"],
-  async convertSet(ep, key, value, {device, message, publish}) {
-    requireThat(addresses.includes(device?.ieeeAddr) && device.getEndpoint(1) === ep, "Wrong pilot endpoint");
-    const {block, token} = value ?? {};
-    const write = key === "neohub_write";
-    requireThat((key === "neohub_read" || write && hubWrites) && Object.keys(message).length === 1 &&
-      Object.hasOwn(message, key) && Object.keys(value ?? {}).length === (write ? 5 : 2) &&
-      Number.isInteger(block) && block >= status && block <= config &&
-      typeof token === "string" && /^[0-9a-f]{32}$/.test(token), "Invalid neoHub request");
-    await serial(ep, async () => {
-      const bytes = write ? await hubEdit(ep, value) : await read(ep, block);
-      if (block === status) heating(bytes);
-      publish({neohub_reply: {block, token, hex: bytes.toString("hex")}});
-    });
-  },
-};
-
 export default {
   fingerprint: [
     {
@@ -788,7 +669,6 @@ export default {
     e.enum("switching_differential", a.ALL, differentials).withDescription("Switching differential in °C").withCategory("config"),
     ...Object.entries(installer).map(([name, [, min, max, unit]]) =>
       e.numeric(name, a.ALL).withUnit(unit).withValueMin(min).withValueMax(max).withValueStep(1).withCategory("config")),
-    e.enum("apply_profile", a.SET, Object.keys(profiles)),
     e.enum("sync_clock", a.SET, ["sync"]),
     e.text("device_clock", a.STATE_GET),
     e.text("programme_receipt", a.STATE).withCategory("diagnostic")
@@ -828,7 +708,6 @@ export default {
     },
   ],
   toZigbee: [
-    ...(hubReads ? [hubCommands] : []),
     {
       key: [...new Set([...setters, ...statusFields, ...configFields, "neozigbee_command"])],
       async convertSet(ep, key, value, meta) {
@@ -858,81 +737,6 @@ export default {
           // Wait for the grouping before decoding any row. Responses also reach fromZigbee.
           if (keys.includes(key)) await refreshProgramme(ep, await read(ep, status));
           else await read(ep, configFields.includes(key) ? config : status);
-        });
-      },
-    },
-    {
-      // Explicit diagnostics only. Keep the raw neighbour identities off MQTT.
-      key: ["router_neighbours", "router_routes", "coordinator_routes", "pilot_paths", "pilot_roundtrip"],
-      async convertGet(ep, key, { device, publish }) {
-        requireThat(addresses.includes(device?.ieeeAddr) && device.getEndpoint(1) === ep, "Wrong pilot endpoint");
-        await serial(ep, async () => {
-          if (key === "router_neighbours") {
-            const rows = await device.lqi();
-            const ids = new Set(rows.map((r) => r.nwkAddress));
-            requireThat(rows.every((r) =>
-              Number.isInteger(r.nwkAddress) && r.nwkAddress >= 0 && r.nwkAddress < 0xfff8 &&
-              Number.isInteger(r.relationship) && Number.isInteger(r.deviceType)), "Invalid neighbour table");
-            publish({
-              router_duplicate_rows: rows.length - ids.size,
-              router_neighbours: ids.size === rows.length ? rows.length : null,
-              router_children: ids.size === rows.length ? rows.filter((r) => r.relationship === 1).length : null,
-              router_coordinator_neighbour: ids.size === rows.length ? rows.some((r) => r.nwkAddress === 0 && r.deviceType === 0) : null,
-              router_neighbours_time: Date.now(),
-            });
-          } else {
-            const paths = key === "pilot_paths" || key === "pilot_roundtrip";
-            const coordinator = key === "coordinator_routes" || paths;
-            requireThat(coordinator || key === "router_routes", "Unknown table");
-            const source = coordinator ? device.constructor.byNetworkAddress(0) : device;
-            if (coordinator) {
-              requireThat(source?.type === "Coordinator" && source.networkAddress === 0 &&
-                Number.isInteger(device.networkAddress) && device.networkAddress > 0 &&
-                device.networkAddress < 0xfff8, "Invalid coordinator or pilot address");
-            }
-            const { rows, active } = await routeTable(source);
-            if (paths) {
-              const pilotAddress = device.networkAddress;
-              const pilotTable = await routeTable(device);
-              const after = await routeTable(source);
-              requireThat(device.networkAddress === pilotAddress, "Pilot address changed");
-              const destinations = new Set(active.filter(r => r.nextHopAddress === pilotAddress &&
-                r.destinationAddress !== pilotAddress && r.destinationAddress !== 0).map(r => r.destinationAddress));
-              const direct = [];
-              let matched = 0;
-              for (const dst of destinations) {
-                const onward = soleHop(pilotTable.active, dst);
-                if (soleHop(active, dst) !== pilotAddress || soleHop(after.active, dst) !== pilotAddress ||
-                    !onward || onward === pilotAddress) continue;
-                matched++;
-                if (onward === dst) direct.push(dst);
-              }
-              if (key === "pilot_roundtrip") {
-                const result = await roundTrip(device, source, direct, pilotAddress);
-                publish({...result, pilot_roundtrip_time: Date.now()});
-              } else {
-                publish({pilot_paths: matched, pilot_direct_paths: direct.length, pilot_paths_time: Date.now()});
-              }
-              return;
-            }
-            if (coordinator) {
-              const via = active.filter((r) => r.nextHopAddress === device.networkAddress &&
-                r.destinationAddress !== device.networkAddress && r.destinationAddress !== 0);
-              publish({
-                coordinator_routes: active.length,
-                coordinator_route_slots: rows.length,
-                coordinator_routes_via_pilot: new Set(via.map((r) => r.destinationAddress)).size,
-                coordinator_routes_time: Date.now(),
-              });
-              return;
-            }
-            publish({
-              router_routes: active.length,
-              router_route_slots: rows.length,
-              router_routes_to_peers: active.filter((r) => r.destinationAddress !== 0).length,
-              router_routes_time: Date.now(),
-            });
-          }
         });
       },
     },

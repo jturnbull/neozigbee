@@ -5,7 +5,7 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 
 
-def render_devices(addresses, library):
+def render_devices(addresses):
     import re
 
     if (
@@ -19,11 +19,8 @@ def render_devices(addresses, library):
     ):
         raise ValueError("Expected distinct device addresses")
     source = (HERE / "neostat.mjs").read_text()
-    for marker, value in [
-        ('"PROFILE_LIBRARY"', library),
-        ('"DEVICE_ADDRESSES"', addresses),
-    ]:
-        if source.count(marker) != 1:
-            raise ValueError("Invalid converter template")
-        source = source.replace(marker, json.dumps(value))
+    marker = '"DEVICE_ADDRESSES"'
+    if source.count(marker) != 1:
+        raise ValueError("Invalid converter template")
+    source = source.replace(marker, json.dumps(addresses))
     return source.replace("NEO_REVISION", str(REVISION))

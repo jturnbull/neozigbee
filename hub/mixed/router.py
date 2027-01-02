@@ -14,11 +14,11 @@ from time import monotonic
 from adapter import BIT_MASKS, BLOCK_SIZES, confirmed, field_allowed
 
 if __package__:
-    from .revision import SUPPORTED
-    from .inventory import resolve, check_mapping
+    from .revision import REVISION
+    from .inventory import check_mapping
 else:
-    from revision import SUPPORTED
-    from inventory import resolve, check_mapping
+    from revision import REVISION
+    from inventory import check_mapping
 
 # Payload counts from the 2218 hmmlx tick dispatcher. 04 includes its
 # header in the count. 0a counts only the bytes after the length byte.
@@ -154,7 +154,7 @@ class Router:
         payload = self.exchange(command)
         if type(payload) is not bytes or len(payload) != BLOCK_SIZES[block]:
             raise ValueError("Wrong length")
-        if block == 257 and (payload[0] not in SUPPORTED or payload[36] != 12):
+        if block == 257 and (payload[0] != REVISION or payload[36] != 12):
             raise ValueError("Invalid thermostat status")
         return payload
 
@@ -238,10 +238,6 @@ class Router:
         for frame, block in zip(frames, blocks):
             self.answer(frame, block, after[block])
 
-    def clock_allowed(self):
-        zone = self.baseline.get(257)
-        return zone is not None and (zone[0] >= 40 or not zone[6] & 1)
-
     def edit(self, frame, block):
         if frame[0] == 6:
             offset, bit, enabled = frame[4:7]
@@ -280,11 +276,6 @@ class Router:
                 return result
             if not field_allowed(block, offset, size):
                 raise UnsupportedEdit("Unsupported field")
-            if block == 266 and offset == 54:
-                # v37-v39 redate expired overrides when setting the RTC.
-                # Even an adjustment of one second can restart old heating.
-                if not self.clock_allowed():
-                    raise UnsupportedEdit("Unsafe clock synchronisation")
             if block == 257 and offset in (1, 2):
                 raise UnsupportedEdit("Flags require a bit command")
             if block == 257 and offset == 45 and self.week_failed:
@@ -332,7 +323,7 @@ class Router:
         self.answer(frame, block, payload)
         if op == 5 and block == 257 and self.clock_pending:
             self.clock_pending = False
-            if not self.writes or not self.clock_allowed():
+            if not self.writes:
                 return
             # Answer the poll first. The stock app checks drift on opcode 7.
             try:

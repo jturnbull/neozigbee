@@ -1,8 +1,5 @@
 # Device backups, local services and bench addresses
-/snapshots/
 /tmp/
-/.lima/
-/.bench.json
 .env*
 *.pcap*
 *.key
@@ -29,7 +26,6 @@ __pycache__/
 *.dtb
 /hub/sd/deps/
 /hub/sd/pkgs/
-/hub/sd/packages.sha256
 hostkey
 install-code
 *.crt
